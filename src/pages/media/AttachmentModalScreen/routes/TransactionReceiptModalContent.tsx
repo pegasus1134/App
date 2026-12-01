@@ -73,6 +73,7 @@ import {getParentReportActionSelector, transactionThreadReportIDSelector} from '
 import {Str} from 'expensify-common';
 import React, {useEffect, useState} from 'react';
 import {View} from 'react-native';
+import Onyx from 'react-native-onyx';
 
 import useDownloadAttachment from './hooks/useDownloadAttachment';
 
@@ -398,30 +399,40 @@ function TransactionReceiptModalContent({navigation, route}: AttachmentModalScre
                     file instanceof File
                         ? Object.assign(new File([file], file.name || filename, {type: file.type}), {uri: durableUri, source: durableUri})
                         : {...file, uri: durableUri, source: durableUri};
-                if (isOdometerImage) {
-                    setMoneyRequestOdometerImage(transaction, imageType, durableFile, isDraftTransaction, !isEditingConfirmation);
-                    if (shouldUseTransactionDraft(action)) {
-                        setDraftHasUserEdits(transaction.transactionID);
+                // A rotate or crop can finish after the draft expense was created or removed. Merging the result into the
+                // removed draft key would bring it back holding only a receipt, so a draft is written only while it still exists.
+                const canWriteResult = isDraftTransaction
+                    ? Onyx.get(`${ONYXKEYS.COLLECTION.TRANSACTION_DRAFT}${transaction.transactionID}`).then((currentDraft) => !!currentDraft)
+                    : Promise.resolve(true);
+                return canWriteResult.then((shouldWriteResult) => {
+                    if (!shouldWriteResult) {
+                        return;
                     }
-                } else if (isDraftTransaction) {
-                    setMoneyRequestReceipt(transaction.transactionID, durableUri, filename, isDraftTransaction, fileType);
-                } else {
-                    replaceReceipt({
-                        isVendorMatchingBetaEnabled,
-                        transaction,
-                        file: durableFile,
-                        source: durableUri,
-                        transactionPolicyCategories: policyCategories,
-                        transactionPolicy: policy,
-                        transactionPolicyTagList: policyTagList,
-                        transactionViolations,
-                        transactionReport,
-                        delegateAccountID,
-                        currentUserPersonalDetails,
-                        transactionThreadReport: transactionThread,
-                        ...(isSameReceipt ? {state: transaction?.receipt?.state, isSameReceipt: true} : {}),
-                    });
-                }
+                    if (isOdometerImage) {
+                        setMoneyRequestOdometerImage(transaction, imageType, durableFile, isDraftTransaction, !isEditingConfirmation);
+                        if (shouldUseTransactionDraft(action)) {
+                            setDraftHasUserEdits(transaction.transactionID);
+                        }
+                    } else if (isDraftTransaction) {
+                        setMoneyRequestReceipt(transaction.transactionID, durableUri, filename, isDraftTransaction, fileType);
+                    } else {
+                        replaceReceipt({
+                            isVendorMatchingBetaEnabled,
+                            transaction,
+                            file: durableFile,
+                            source: durableUri,
+                            transactionPolicyCategories: policyCategories,
+                            transactionPolicy: policy,
+                            transactionPolicyTagList: policyTagList,
+                            transactionViolations,
+                            transactionReport,
+                            delegateAccountID,
+                            currentUserPersonalDetails,
+                            transactionThreadReport: transactionThread,
+                            ...(isSameReceipt ? {state: transaction?.receipt?.state, isSameReceipt: true} : {}),
+                        });
+                    }
+                });
             });
     };
 

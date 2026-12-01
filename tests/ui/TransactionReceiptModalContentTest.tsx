@@ -1,11 +1,11 @@
-import {fireEvent, render, screen, waitFor} from '@testing-library/react-native';
+import {act, fireEvent, render, screen, waitFor} from '@testing-library/react-native';
 
 import type {ButtonProps} from '@components/Button';
 
 import useAllTransactions from '@hooks/useAllTransactions';
 import type useOnyx from '@hooks/useOnyx';
 
-import {replaceReceipt} from '@libs/actions/IOU/Receipt';
+import {replaceReceipt, setMoneyRequestReceipt} from '@libs/actions/IOU/Receipt';
 import cropOrRotateImage from '@libs/cropOrRotateImage';
 import ReceiptStorage from '@libs/ReceiptStorage';
 import type * as ReportActionsUtils from '@libs/ReportActionsUtils';
@@ -134,5 +134,58 @@ describe('TransactionReceiptModalContent', () => {
         const replacementFile = jest.mocked(replaceReceipt).mock.calls.at(0)?.[0].file;
         expect(replacementFile).not.toBeInstanceOf(File);
         expect(replacementFile).toEqual({uri: durableUri, source: durableUri, width: 640, height: 480, size: 12, name: receiptName, type: CONST.IMAGE_FILE_FORMAT.JPEG});
+    });
+
+    describe('rotating the receipt of a draft expense', () => {
+        const draftKey = `${ONYXKEYS.COLLECTION.TRANSACTION_DRAFT}${transactionID}` as const;
+        const rotatedReceipt = {uri: manipulatedUri, width: 640, height: 480, size: 12, name: receiptName, type: CONST.IMAGE_FILE_FORMAT.JPEG};
+
+        // The rotate is held open so the test decides what happens to the draft before it finishes.
+        const renderDraftReceiptAndStartRotate = async () => {
+            let finishRotate: () => void = () => {};
+            jest.mocked(cropOrRotateImage).mockReturnValue(
+                new Promise((resolve) => {
+                    finishRotate = () => resolve(rotatedReceipt);
+                }),
+            );
+            await Onyx.set(draftKey, receiptTransaction);
+            render(
+                <TransactionReceiptModalContent
+                    navigation={createMock<ReceiptScreenProps['navigation']>({goBack: jest.fn()})}
+                    route={{key: 'receipt', name: SCREENS.TRANSACTION_RECEIPT, params: {reportID, transactionID, action: CONST.IOU.ACTION.CREATE, iouType: CONST.IOU.TYPE.TRACK}}}
+                />,
+            );
+            await waitForBatchedUpdatesWithAct();
+            fireEvent.press(screen.getByText('common.rotate'));
+            return finishRotate;
+        };
+
+        it('saves the rotated receipt to the draft when the draft is still there', async () => {
+            // Given a rotate that is still running on a draft expense
+            const finishRotate = await renderDraftReceiptAndStartRotate();
+
+            // When the rotate finishes while the draft exists
+            finishRotate();
+
+            // Then the draft gets the rotated receipt
+            await waitFor(() => expect(setMoneyRequestReceipt).toHaveBeenCalledTimes(1));
+            expect(setMoneyRequestReceipt).toHaveBeenCalledWith(transactionID, durableUri, receiptName, true, CONST.IMAGE_FILE_FORMAT.JPEG);
+        });
+
+        it('does not write the rotated receipt when the draft was removed before the rotate finished', async () => {
+            // Given a rotate that is still running on a draft expense
+            const finishRotate = await renderDraftReceiptAndStartRotate();
+
+            // When the expense is created or removed first, which deletes the draft, and the rotate finishes afterwards
+            await act(async () => {
+                await Onyx.set(draftKey, null);
+            });
+            finishRotate();
+            await waitFor(() => expect(ReceiptStorage.adopt).toHaveBeenCalledTimes(1));
+            await waitForBatchedUpdatesWithAct();
+
+            // Then nothing is written, because a merge into the removed key would bring it back holding only a receipt
+            expect(setMoneyRequestReceipt).not.toHaveBeenCalled();
+        });
     });
 });
