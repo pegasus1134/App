@@ -20,6 +20,7 @@ import {
     getAssignee,
     getFinishOnboardingTaskOnyxData,
     getShareDestination,
+    setAssigneeValue,
 } from '@libs/actions/Task';
 import {deleteTask, getNavigationUrlOnTaskDelete} from '@libs/actions/TaskDeletion';
 import * as API from '@libs/API';
@@ -44,6 +45,7 @@ import Onyx from 'react-native-onyx';
 
 import createRandomPolicy from '../utils/collections/policies';
 import createMock from '../utils/createMock';
+import getOnyxValue from '../utils/getOnyxValue';
 import {getFakeReport, getFakeReportAction} from '../utils/LHNTestUtils';
 import {formatPhoneNumber, getGlobalFetchMock, translateLocal} from '../utils/TestHelper';
 import waitForBatchedUpdates from '../utils/waitForBatchedUpdates';
@@ -1570,6 +1572,71 @@ describe('actions/Task', () => {
 
             const reportAction = getRequiredReportAction(reportActionsUpdate, CONST.REPORT.ACTIONS.TYPE.TASK_EDITED);
             expect(reportAction.delegateAccountID).toBeUndefined();
+        });
+    });
+
+    describe('setAssigneeValue', () => {
+        const CURRENT_USER_ACCOUNT_ID = 123;
+        const ASSIGNEE_ACCOUNT_ID = 456;
+        const EXISTING_CHAT_REPORT_ID = '1001';
+        const assigneePersonalDetails = {accountID: ASSIGNEE_ACCOUNT_ID, login: 'assignee@example.com', displayName: 'Assignee User'};
+        const existingChatReport: Report = {
+            ...getFakeReport([CURRENT_USER_ACCOUNT_ID, ASSIGNEE_ACCOUNT_ID]),
+            reportID: EXISTING_CHAT_REPORT_ID,
+            type: CONST.REPORT.TYPE.CHAT,
+        };
+
+        beforeEach(async () => {
+            await act(async () => {
+                await Onyx.clear();
+                await Onyx.set(ONYXKEYS.SESSION, {email: 'user@example.com', accountID: CURRENT_USER_ACCOUNT_ID});
+            });
+            await waitForBatchedUpdates();
+        });
+
+        it('does not mark a chat that already exists as optimistic when the chat has no report metadata', async () => {
+            // Given a chat with the assignee that was loaded from the server, so nothing has written report metadata for it
+            await Onyx.set(`${ONYXKEYS.COLLECTION.REPORT}${EXISTING_CHAT_REPORT_ID}`, existingChatReport);
+            await waitForBatchedUpdates();
+
+            // When that person is picked as the assignee of a new task
+            const {report, isOptimisticReport} = setAssigneeValue(CURRENT_USER_ACCOUNT_ID, assigneePersonalDetails, undefined, existingChatReport);
+            await waitForBatchedUpdates();
+
+            // Then the existing chat is used and nothing marks it as optimistic, so the report screen keeps fetching it
+            expect(report?.reportID).toBe(EXISTING_CHAT_REPORT_ID);
+            expect(isOptimisticReport).toBe(false);
+            const reportMetadata = await getOnyxValue(`${ONYXKEYS.COLLECTION.REPORT_METADATA}${EXISTING_CHAT_REPORT_ID}`);
+            expect(reportMetadata?.isOptimisticReport).toBeFalsy();
+        });
+
+        it('marks the chat as optimistic when there is no chat with the assignee and one has to be built', async () => {
+            // When someone the user has no chat with is picked as the assignee
+            const {report, isOptimisticReport} = setAssigneeValue(CURRENT_USER_ACCOUNT_ID, assigneePersonalDetails);
+            await waitForBatchedUpdates();
+
+            // Then a new chat is built and marked as optimistic until the task request creates it on the server
+            expect(report?.reportID).toBeTruthy();
+            expect(report?.reportID).not.toBe(EXISTING_CHAT_REPORT_ID);
+            expect(isOptimisticReport).toBe(true);
+            const reportMetadata = await getOnyxValue(`${ONYXKEYS.COLLECTION.REPORT_METADATA}${report?.reportID}`);
+            expect(reportMetadata?.isOptimisticReport).toBe(true);
+        });
+
+        it('keeps a chat optimistic when its report metadata already says so', async () => {
+            // Given a chat that an earlier action on this device created optimistically
+            await Onyx.set(`${ONYXKEYS.COLLECTION.REPORT}${EXISTING_CHAT_REPORT_ID}`, existingChatReport);
+            await Onyx.set(`${ONYXKEYS.COLLECTION.REPORT_METADATA}${EXISTING_CHAT_REPORT_ID}`, {isOptimisticReport: true});
+            await waitForBatchedUpdates();
+
+            // When its other participant is picked as the assignee
+            const {isOptimisticReport} = setAssigneeValue(CURRENT_USER_ACCOUNT_ID, assigneePersonalDetails, undefined, existingChatReport);
+            await waitForBatchedUpdates();
+
+            // Then the chat is still treated as optimistic
+            expect(isOptimisticReport).toBe(true);
+            const reportMetadata = await getOnyxValue(`${ONYXKEYS.COLLECTION.REPORT_METADATA}${EXISTING_CHAT_REPORT_ID}`);
+            expect(reportMetadata?.isOptimisticReport).toBe(true);
         });
     });
 

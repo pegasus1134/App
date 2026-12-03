@@ -1203,6 +1203,9 @@ function setAssigneeValue(
 ): {report: OnyxEntry<OnyxTypes.Report> | undefined; isOptimisticReport: boolean} {
     let report: OnyxEntry<OnyxTypes.Report> | undefined = chatReport;
     let reportMetadata: OnyxEntry<OnyxTypes.ReportMetadata> | undefined;
+    // Whether the chat with the assignee was already there. An existing chat is not optimistic just because it has no report
+    // metadata: metadata is only written by actions taken on this device, so a chat that was loaded from the server has none.
+    let isExistingAssigneeChatReport = false;
     if (isCurrentUser) {
         const selfDMReportID = ReportUtils.findSelfDMReportID();
         // If there is no share destination set, automatically set it to the assignee chat report
@@ -1215,6 +1218,7 @@ function setAssigneeValue(
         if (!report) {
             report = ReportUtils.getChatByParticipants([assigneePersonalDetails.accountID, currentUserAccountID]);
         }
+        isExistingAssigneeChatReport = !!report;
         // If chat report is still not found we need to build new optimistic chat report
         if (!report) {
             report = setNewOptimisticAssignee(currentUserAccountID, assigneePersonalDetails).assigneeReport;
@@ -1229,7 +1233,7 @@ function setAssigneeValue(
                 pendingFields: report?.pendingFields,
                 pendingAction: report?.pendingAction,
             },
-            reportMetadata ? reportMetadata.isOptimisticReport : true,
+            reportMetadata ? reportMetadata.isOptimisticReport : !isExistingAssigneeChatReport,
         );
 
         // If there is no share destination set, automatically set it to the assignee chat report
@@ -1242,7 +1246,7 @@ function setAssigneeValue(
     // This is only needed for creation of a new task and so it should only be stored locally
     Onyx.merge(ONYXKEYS.TASK, {assignee: assigneePersonalDetails?.login ?? '', assigneeAccountID: assigneePersonalDetails.accountID});
 
-    const isOptimisticAssigneeChatReport = reportMetadata ? (reportMetadata.isOptimisticReport ?? false) : true;
+    const isOptimisticAssigneeChatReport = reportMetadata ? (reportMetadata.isOptimisticReport ?? false) : !isExistingAssigneeChatReport;
 
     // When we're editing the assignee, we immediately call editTaskAssignee. Since setting the assignee is async,
     // the chatReport is not yet set when editTaskAssignee is called. So we return the chatReport here so that
